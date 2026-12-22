@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from typing import Callable, Sequence, TextIO
+from collections.abc import Callable, Sequence
+from typing import TextIO
 
 from netscope import __version__, dns, scanner, sweep, traceroute
 from netscope.output import paint, render_table, to_json, use_color
@@ -46,8 +47,13 @@ class Progress:
 def format_scan(report: scanner.ScanReport, show_closed: bool, color: bool) -> str:
     shown = report.results if show_closed else report.open_ports
     rows = [
-        [r.port, paint(r.state, STATE_COLORS.get(r.state, ""), color), r.service,
-         r.latency_ms, r.banner]
+        [
+            r.port,
+            paint(r.state, STATE_COLORS.get(r.state, ""), color),
+            r.service,
+            r.latency_ms,
+            r.banner,
+        ]
         for r in shown
     ]
     counts = {state: sum(1 for r in report.results if r.state == state) for state in STATE_COLORS}
@@ -94,7 +100,11 @@ def format_trace(report: traceroute.TraceReport, color: bool) -> str:
     for hop in report.hops:
         rtts = "  ".join("*" if r is None else f"{r:.2f}" for r in hop.rtts_ms)
         rows.append([hop.ttl, hop.address or "*", hop.hostname, rtts])
-    verdict = paint("reached", "green", color) if report.reached else paint("not reached", "yellow", color)
+    verdict = (
+        paint("reached", "green", color)
+        if report.reached
+        else paint("not reached", "yellow", color)
+    )
     header = f"Route to {report.target} ({report.address}): {verdict} in {len(report.hops)} hops"
     return header + "\n\n" + render_table(["HOP", "ADDRESS", "HOSTNAME", "RTT(ms)"], rows)
 
@@ -145,9 +155,11 @@ def cmd_dns(args: argparse.Namespace) -> object:
 def cmd_trace(args: argparse.Namespace) -> object:
     on_hop: Callable[[traceroute.Hop], None] | None = None
     if args.format == "table" and sys.stderr.isatty():
+
         def on_hop(hop: traceroute.Hop) -> None:
             sys.stderr.write(f"\rhop {hop.ttl}: {hop.address or '*'}" + " " * 20)
             sys.stderr.flush()
+
     report = traceroute.trace(
         args.host,
         max_hops=args.max_hops,
@@ -182,8 +194,13 @@ def _positive_int(value: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-f", "--format", choices=("table", "json"), default="table",
-                        help="output format (default: table)")
+    common.add_argument(
+        "-f",
+        "--format",
+        choices=("table", "json"),
+        default="table",
+        help="output format (default: table)",
+    )
     common.add_argument("-o", "--output", metavar="FILE", help="also write the output to FILE")
     common.add_argument("--no-color", action="store_true", help="disable coloured output")
 
@@ -196,53 +213,118 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     sub.required = True
 
-    p = sub.add_parser("scan", parents=[common], help="TCP port scan of one host",
-                       description="Concurrent TCP connect scan with optional banner grabbing.")
+    p = sub.add_parser(
+        "scan",
+        parents=[common],
+        help="TCP port scan of one host",
+        description="Concurrent TCP connect scan with optional banner grabbing.",
+    )
     p.add_argument("host", help="hostname or IP address")
-    p.add_argument("-p", "--ports", default="top",
-                   help="ports, e.g. 22,80,8000-8100, 'top' or 'all' (default: top)")
-    p.add_argument("-t", "--timeout", type=_positive_float, default=1.0,
-                   help="seconds to wait per port (default: 1.0)")
-    p.add_argument("-w", "--workers", type=_positive_int, default=200,
-                   help="concurrent connections (default: 200)")
+    p.add_argument(
+        "-p",
+        "--ports",
+        default="top",
+        help="ports, e.g. 22,80,8000-8100, 'top' or 'all' (default: top)",
+    )
+    p.add_argument(
+        "-t",
+        "--timeout",
+        type=_positive_float,
+        default=1.0,
+        help="seconds to wait per port (default: 1.0)",
+    )
+    p.add_argument(
+        "-w",
+        "--workers",
+        type=_positive_int,
+        default=200,
+        help="concurrent connections (default: 200)",
+    )
     p.add_argument("-b", "--banner", action="store_true", help="grab service banners")
-    p.add_argument("--show-closed", action="store_true",
-                   help="list closed and filtered ports too")
+    p.add_argument("--show-closed", action="store_true", help="list closed and filtered ports too")
     p.set_defaults(func=cmd_scan)
 
-    p = sub.add_parser("sweep", parents=[common], help="find live hosts in a range",
-                       description="Discover responding hosts with ICMP ping or TCP probes.")
+    p = sub.add_parser(
+        "sweep",
+        parents=[common],
+        help="find live hosts in a range",
+        description="Discover responding hosts with ICMP ping or TCP probes.",
+    )
     p.add_argument("network", help="CIDR (10.0.0.0/24), range (10.0.0.1-50) or address")
-    p.add_argument("-m", "--method", choices=("icmp", "tcp"), default="icmp",
-                   help="discovery method (default: icmp)")
-    p.add_argument("-t", "--timeout", type=_positive_float, default=1.0,
-                   help="seconds to wait per host (default: 1.0)")
-    p.add_argument("-w", "--workers", type=_positive_int, default=64,
-                   help="hosts probed at once (default: 64)")
+    p.add_argument(
+        "-m",
+        "--method",
+        choices=("icmp", "tcp"),
+        default="icmp",
+        help="discovery method (default: icmp)",
+    )
+    p.add_argument(
+        "-t",
+        "--timeout",
+        type=_positive_float,
+        default=1.0,
+        help="seconds to wait per host (default: 1.0)",
+    )
+    p.add_argument(
+        "-w", "--workers", type=_positive_int, default=64, help="hosts probed at once (default: 64)"
+    )
     p.add_argument("-r", "--resolve", action="store_true", help="look up hostnames of live hosts")
-    p.add_argument("--max-hosts", type=_positive_int, default=DEFAULT_MAX_HOSTS,
-                   help=f"refuse ranges larger than this (default: {DEFAULT_MAX_HOSTS})")
+    p.add_argument(
+        "--max-hosts",
+        type=_positive_int,
+        default=DEFAULT_MAX_HOSTS,
+        help=f"refuse ranges larger than this (default: {DEFAULT_MAX_HOSTS})",
+    )
     p.set_defaults(func=cmd_sweep)
 
-    p = sub.add_parser("dns", parents=[common], help="query DNS records",
-                       description="Query DNS directly. An IP address triggers a reverse (PTR) lookup.")
+    p = sub.add_parser(
+        "dns",
+        parents=[common],
+        help="query DNS records",
+        description="Query DNS directly. An IP address triggers a reverse (PTR) lookup.",
+    )
     p.add_argument("name", help="domain name or IP address")
-    p.add_argument("-t", "--type", action="append", choices=sorted(dns.RECORD_TYPES),
-                   type=str.upper, help="record type; repeat for several (default: A AAAA MX NS TXT)")
+    p.add_argument(
+        "-t",
+        "--type",
+        action="append",
+        choices=sorted(dns.RECORD_TYPES),
+        type=str.upper,
+        help="record type; repeat for several (default: A AAAA MX NS TXT)",
+    )
     p.add_argument("-s", "--server", help="nameserver to ask (default: system resolver)")
-    p.add_argument("--timeout", type=_positive_float, default=3.0,
-                   help="seconds to wait per query (default: 3.0)")
+    p.add_argument(
+        "--timeout",
+        type=_positive_float,
+        default=3.0,
+        help="seconds to wait per query (default: 3.0)",
+    )
     p.set_defaults(func=cmd_dns)
 
-    p = sub.add_parser("trace", parents=[common], help="trace the route to a host",
-                       description="UDP traceroute. Needs root/Administrator for raw sockets.")
+    p = sub.add_parser(
+        "trace",
+        parents=[common],
+        help="trace the route to a host",
+        description="UDP traceroute. Needs root/Administrator for raw sockets.",
+    )
     p.add_argument("host", help="hostname or IPv4 address")
-    p.add_argument("-m", "--max-hops", type=_positive_int, default=30,
-                   help="give up after this many hops (default: 30)")
-    p.add_argument("-q", "--probes", type=_positive_int, default=3,
-                   help="probes per hop (default: 3)")
-    p.add_argument("-t", "--timeout", type=_positive_float, default=2.0,
-                   help="seconds to wait per probe (default: 2.0)")
+    p.add_argument(
+        "-m",
+        "--max-hops",
+        type=_positive_int,
+        default=30,
+        help="give up after this many hops (default: 30)",
+    )
+    p.add_argument(
+        "-q", "--probes", type=_positive_int, default=3, help="probes per hop (default: 3)"
+    )
+    p.add_argument(
+        "-t",
+        "--timeout",
+        type=_positive_float,
+        default=2.0,
+        help="seconds to wait per probe (default: 2.0)",
+    )
     p.add_argument("-n", "--no-resolve", action="store_true", help="do not look up hop hostnames")
     p.set_defaults(func=cmd_trace)
 

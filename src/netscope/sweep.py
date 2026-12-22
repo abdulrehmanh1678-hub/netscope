@@ -20,13 +20,14 @@ import re
 import socket
 import subprocess
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
 
 from netscope.targets import expand_network
 
 DEFAULT_TCP_PORTS: tuple[int, ...] = (80, 443, 22, 445, 3389)
+_ANSWERED = {0, errno.ECONNREFUSED, getattr(errno, "WSAECONNREFUSED", -1)}
 _RTT_RE = re.compile(r"time[=<]\s*([\d.]+)\s*ms", re.IGNORECASE)
 
 
@@ -103,7 +104,7 @@ def tcp_ping(
             continue
         finally:
             sock.close()
-        if code in (0, errno.ECONNREFUSED):
+        if code in _ANSWERED:
             rtt = round((time.perf_counter() - start) * 1000, 2)
             return HostResult(address, True, rtt)
     return HostResult(address, False)

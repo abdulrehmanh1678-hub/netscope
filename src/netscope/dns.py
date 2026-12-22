@@ -202,7 +202,9 @@ def _read_records(packet: bytes, offset: int, count: int) -> tuple[list[DNSRecor
     return records, offset
 
 
-def parse_response(packet: bytes, expected_id: int | None = None) -> tuple[int, list[DNSRecord], list[DNSRecord], bool]:
+def parse_response(
+    packet: bytes, expected_id: int | None = None
+) -> tuple[int, list[DNSRecord], list[DNSRecord], bool]:
     """Decode a reply packet.
 
     Returns ``(rcode, answers, authority, truncated)``.

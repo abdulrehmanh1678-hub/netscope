@@ -18,10 +18,10 @@ from __future__ import annotations
 import errno
 import socket
 import time
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Iterable
 
 from netscope.services import HTTP_PORTS, service_name
 from netscope.targets import resolve_host
@@ -82,7 +82,7 @@ def probe_port(
         if code in _REFUSED:
             return PortResult(port, CLOSED, service_name(port), None, round(latency, 2))
         return PortResult(port, FILTERED, service_name(port))
-    except (socket.timeout, TimeoutError):
+    except TimeoutError:
         return PortResult(port, FILTERED, service_name(port))
     except OSError:
         return PortResult(port, FILTERED, service_name(port))
@@ -106,7 +106,7 @@ def _read_banner(sock: socket.socket, address: str, port: int, timeout: float) -
             return clean_banner(sock.recv(1024))
         try:
             data = sock.recv(1024)
-        except (socket.timeout, TimeoutError):
+        except TimeoutError:
             data = b""
         if not data:
             sock.sendall(request)

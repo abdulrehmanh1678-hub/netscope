@@ -107,9 +107,7 @@ def expand_network(spec: str, max_hosts: int = DEFAULT_MAX_HOSTS) -> list[str]:
         else:
             hosts = [str(ip) for ip in network.hosts()]
     if len(hosts) > max_hosts:
-        raise TargetError(
-            f"{spec} expands to {len(hosts)} hosts, over the limit of {max_hosts}"
-        )
+        raise TargetError(f"{spec} expands to {len(hosts)} hosts, over the limit of {max_hosts}")
     return hosts
 
 
@@ -129,7 +127,5 @@ def _expand_dash_range(spec: str, max_hosts: int) -> list[str]:
         raise TargetError(f"invalid address range {spec!r}: end is before start")
     count = int(end) - int(start) + 1
     if count > max_hosts:
-        raise TargetError(
-            f"{spec} expands to {count} hosts, over the limit of {max_hosts}"
-        )
+        raise TargetError(f"{spec} expands to {count} hosts, over the limit of {max_hosts}")
     return [str(ipaddress.IPv4Address(i)) for i in range(int(start), int(end) + 1)]

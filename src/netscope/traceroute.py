@@ -17,8 +17,8 @@ import select
 import socket
 import struct
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from netscope.targets import resolve_host
 
