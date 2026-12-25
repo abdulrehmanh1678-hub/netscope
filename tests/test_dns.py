@@ -1,4 +1,6 @@
+import socket
 import struct
+import threading
 
 import pytest
 
@@ -199,7 +201,7 @@ class TestDecoding:
 
 class TestTransport:
     def test_query_uses_udp(self, monkeypatch):
-        monkeypatch.setattr(dns.random, "randint", lambda a, b: QID)
+        monkeypatch.setattr(dns.secrets, "randbelow", lambda n: QID)
         sent = {}
 
         def fake_udp(packet, server, port, timeout):
@@ -213,7 +215,7 @@ class TestTransport:
         assert result.answers[0].value == "127.0.0.1"
 
     def test_truncated_reply_retries_over_tcp(self, monkeypatch):
-        monkeypatch.setattr(dns.random, "randint", lambda a, b: QID)
+        monkeypatch.setattr(dns.secrets, "randbelow", lambda n: QID)
         monkeypatch.setattr(
             dns, "_send_udp", lambda *a: response("example.com", 16, [], flags=0x8380)
         )
@@ -262,3 +264,67 @@ class TestTransport:
     def test_system_nameserver_fallback(self, tmp_path, monkeypatch):
         monkeypatch.delenv("NETSCOPE_NAMESERVER", raising=False)
         assert dns.system_nameserver(str(tmp_path / "missing")) == dns.FALLBACK_NAMESERVER
+
+
+class TestOnLoopback:
+    """Real datagrams, on this machine only."""
+
+    @pytest.fixture
+    def server(self):
+        """Starts a server for one query. ``answer`` gets the query and two sockets to reply on."""
+        sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(5)
+        threads = []
+
+        def start(answer):
+            def work():
+                query, client = sockets[0].recvfrom(2000)
+                for sock, reply in answer(query, *sockets):
+                    sock.sendto(reply, client)
+
+            threads.append(threading.Thread(target=work))
+            threads[-1].start()
+            return sockets[0].getsockname()[1]
+
+        yield start
+        for thread in threads:
+            thread.join()
+        for sock in sockets:
+            sock.close()
+
+    @staticmethod
+    def reply_to(query, address, name="example.com"):
+        full = response(name, 1, [record(PTR_QNAME, 1, 5, bytes(address))])
+        return query[:2] + full[2:]
+
+    def test_only_the_servers_own_answer_counts(self, server):
+        def answer(query, own, other):
+            forged = self.reply_to(query, (6, 6, 6, 6))
+            true = self.reply_to(query, (192, 0, 2, 1))
+            wrong_id = bytes([query[0] ^ 1]) + forged[1:]
+            wrong_name = self.reply_to(query, (6, 6, 6, 6), "example.net")
+            return [(other, forged), (own, wrong_id), (own, wrong_name), (own, b""), (own, true)]
+
+        result = dns.query("example.com", "A", "127.0.0.1", server(answer), timeout=5, retries=0)
+        assert [a.value for a in result.answers] == ["192.0.2.1"]
+
+    def test_a_refusal_without_the_question_counts(self, server):
+        def answer(query, own, other):
+            return [(own, query[:2] + struct.pack("!HHHHH", 0x8185, 0, 0, 0, 0))]
+
+        result = dns.query("example.com", "A", "127.0.0.1", server(answer), timeout=5, retries=0)
+        assert (result.rcode, result.answers) == ("REFUSED", [])
+
+    def test_nothing_but_noise_is_a_timeout(self, server):
+        port = server(lambda query, own, other: [(own, b"noise"), (other, b"noise")])
+        with pytest.raises(DNSError, match="timed out"):
+            dns.query("example.com", "A", "127.0.0.1", port, timeout=0.3, retries=0)
+
+
+@pytest.mark.parametrize("kind", [6, 15, 33])
+def test_a_record_that_is_too_short_is_an_error_and_not_a_crash(kind):
+    packet = response("example.com", kind, [record(PTR_QNAME, kind, 60, b"\0")])
+    with pytest.raises(DNSError):
+        parse_response(packet)

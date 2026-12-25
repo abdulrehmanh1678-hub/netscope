@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import random
+import secrets
 import socket
 import struct
+import time
 from dataclasses import dataclass, field
 
 RECORD_TYPES: dict[str, int] = {
@@ -102,7 +103,7 @@ def build_query(name: str, rtype: str, query_id: int | None = None, edns: bool =
         qtype = RECORD_TYPES[rtype.upper()]
     except KeyError as exc:
         raise DNSError(f"unsupported record type {rtype!r}") from exc
-    qid = random.randint(0, 0xFFFF) if query_id is None else query_id
+    qid = secrets.randbelow(0x10000) if query_id is None else query_id
     flags = 0x0100  # RD: recursion desired
     header = struct.pack("!HHHHHH", qid, flags, 1, 0, 0, 1 if edns else 0)
     question = encode_name(name) + struct.pack("!HH", qtype, _CLASS_IN)
@@ -213,7 +214,10 @@ def _read_records(packet: bytes, offset: int, count: int) -> tuple[list[DNSRecor
         if offset + rdlength > len(packet):
             raise DNSError("record data runs past end of packet")
         if rtype != _OPT:
-            value = _decode_rdata(packet, rtype, offset, rdlength)
+            try:
+                value = _decode_rdata(packet, rtype, offset, rdlength)
+            except struct.error as exc:
+                raise DNSError(f"record of type {rtype} is too short") from exc
             records.append(DNSRecord(name, TYPE_NAMES.get(rtype, f"TYPE{rtype}"), ttl, value))
         offset += rdlength
     return records, offset
@@ -261,12 +265,33 @@ def system_nameserver(resolv_conf: str = "/etc/resolv.conf") -> str:
 
 
 def _send_udp(packet: bytes, server: str, port: int, timeout: float) -> bytes:
+    """Send a query and return the reply to it.
+
+    Anyone can send a datagram that looks like the answer. A connected socket only takes ones
+    from the server's own address, and a reply has to repeat the query's ID and its question.
+    Others are ignored, so a wrong guess can't end the query early either.
+    """
     family = socket.AF_INET6 if ":" in server else socket.AF_INET
+    deadline = time.monotonic() + timeout
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
-        sock.settimeout(timeout)
-        sock.sendto(packet, (server, port))
-        data, _ = sock.recvfrom(65535)
-        return data
+        sock.connect((server, port))
+        sock.send(packet)
+        while (left := deadline - time.monotonic()) > 0:
+            sock.settimeout(left)
+            data = sock.recv(65535)
+            if _answers(packet, data):
+                return data
+    raise TimeoutError("timed out")
+
+
+def _answers(packet: bytes, reply: bytes) -> bool:
+    """Whether ``reply`` has the ID and the question of ``packet``. Case may differ in names."""
+    end = decode_name(packet, 12)[1] + 4
+    if reply[:2] != packet[:2]:
+        return False
+    # Some servers leave the question out when they refuse or don't understand it.
+    no_question = reply[4:6] == b"\0\0" and len(reply) >= 12
+    return no_question or reply[12:end].lower() == packet[12:end].lower()
 
 
 def _send_tcp(packet: bytes, server: str, port: int, timeout: float) -> bytes:
@@ -298,7 +323,7 @@ def query(
     """Ask ``server`` (default: the system resolver) for ``name``/``rtype``."""
     server = server or system_nameserver()
     rtype = rtype.upper()
-    qid = random.randint(0, 0xFFFF)
+    qid = secrets.randbelow(0x10000)
     packet = build_query(name, rtype, qid)
     last_error: Exception | None = None
     for _ in range(retries + 1):
