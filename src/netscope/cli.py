@@ -343,7 +343,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         return 130
-    except (TargetError, dns.DNSError, traceroute.TracerouteError, ValueError) as exc:
+    except (
+        TargetError,
+        dns.DNSError,
+        sweep.SweepError,
+        traceroute.TracerouteError,
+        ValueError,
+    ) as exc:
         print(f"netscope: error: {exc}", file=sys.stderr)
         return 1
     text = to_json(result) if args.format == "json" else str(result)

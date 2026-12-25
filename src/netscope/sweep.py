@@ -28,7 +28,12 @@ from netscope.targets import expand_network
 
 DEFAULT_TCP_PORTS: tuple[int, ...] = (80, 443, 22, 445, 3389)
 _ANSWERED = {0, errno.ECONNREFUSED, getattr(errno, "WSAECONNREFUSED", -1)}
-_RTT_RE = re.compile(r"time[=<]\s*([\d.]+)\s*ms", re.IGNORECASE)
+#: The word before it depends on the system's language: "time=0.5 ms", "Zeit<1ms", "temps=0,5 ms".
+_RTT_RE = re.compile(r"[=<]\s*(\d+(?:[.,]\d+)?)\s*ms", re.IGNORECASE)
+
+
+class SweepError(Exception):
+    """Raised when a sweep can't be run at all."""
 
 
 @dataclass
@@ -79,12 +84,20 @@ def icmp_ping(address: str, timeout: float = 1.0) -> HostResult:
             timeout=timeout + 2,
             check=False,
         )
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+    except FileNotFoundError as exc:
+        raise SweepError("there is no ping command here: install it, or use --method tcp") from exc
+    except (subprocess.TimeoutExpired, OSError):
         return HostResult(address, False)
+    if "not permitted" in proc.stderr.lower():
+        raise SweepError("ping isn't allowed to send here: run it as root, or use --method tcp")
     if proc.returncode != 0:
         return HostResult(address, False)
+    # Windows also returns 0 when a router answers "Destination host unreachable" in the host's
+    # place. Over IPv4 only a real reply has a TTL, and that word is the same in every language.
+    if ":" not in address and "ttl=" not in proc.stdout.lower():
+        return HostResult(address, False)
     match = _RTT_RE.search(proc.stdout)
-    rtt = float(match.group(1)) if match else None
+    rtt = float(match.group(1).replace(",", ".")) if match else None
     return HostResult(address, True, rtt)
 
 
@@ -94,8 +107,9 @@ def tcp_ping(
     ports: Sequence[int] = DEFAULT_TCP_PORTS,
 ) -> HostResult:
     """Consider ``address`` alive if any of ``ports`` accepts or refuses a connection."""
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
     for port in ports:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock = socket.socket(family, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         start = time.perf_counter()
         try:
