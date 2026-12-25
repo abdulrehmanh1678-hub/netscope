@@ -106,6 +106,8 @@ def format_trace(report: traceroute.TraceReport, color: bool) -> str:
         else paint("not reached", "yellow", color)
     )
     header = f"Route to {report.target} ({report.address}): {verdict} in {len(report.hops)} hops"
+    if report.stopped:
+        header += f": {report.stopped}"
     return header + "\n\n" + render_table(["HOP", "ADDRESS", "HOSTNAME", "RTT(ms)"], rows)
 
 

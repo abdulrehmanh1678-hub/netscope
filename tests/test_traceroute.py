@@ -161,6 +161,42 @@ def test_trace_gives_up_at_max_hops(network, monkeypatch):
     assert report.hops[0].hostname is None
 
 
+@pytest.mark.parametrize(
+    ("source", "code", "reached", "stopped"),
+    [
+        ("10.0.0.9", 1, False, "10.0.0.9 says the host is unreachable"),
+        ("10.0.0.9", 13, False, "10.0.0.9 says a filter prohibits it"),
+        ("10.0.0.9", 11, False, "10.0.0.9 says unreachable, code 11"),
+        ("10.0.0.9", 3, True, None),  # the destination itself, behind an address translator
+        (DEST, 10, True, None),  # the destination's own firewall
+    ],
+)
+def test_a_refusal_on_the_way_is_not_an_arrival(network, source, code, reached, stopped):
+    def refuse():
+        port = network.send.sent[-1][1]
+        network.recv.queue.append(icmp_error(source, ICMP_DEST_UNREACHABLE, port, code=code))
+        return True
+
+    network.respond = refuse
+    report = trace(
+        "dest.test",
+        probes=1,
+        timeout=0.01,
+        open_sockets=lambda: (network.recv, network.send),
+    )
+    assert (report.reached, report.stopped, len(report.hops)) == (reached, stopped, 1)
+
+
+def test_no_way_out_is_an_error_and_not_a_crash(network, monkeypatch):
+    def sendto(data, addr):
+        raise OSError(101, "Network is unreachable")
+
+    monkeypatch.setattr(network.send, "sendto", sendto)
+    with pytest.raises(TracerouteError, match="Network is unreachable"):
+        trace("dest.test", open_sockets=lambda: (network.recv, network.send))
+    assert network.recv.closed and network.send.closed
+
+
 def test_trace_rejects_ipv6(monkeypatch):
     monkeypatch.setattr(traceroute, "resolve_host", lambda host: "2001:db8::1")
     with pytest.raises(TracerouteError, match="IPv4"):

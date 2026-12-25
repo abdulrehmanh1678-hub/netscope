@@ -7,6 +7,10 @@ message, revealing its address. When the probe finally reaches the
 destination, the closed port makes it answer with ICMP *Port Unreachable*,
 which ends the trace.
 
+A router can also answer *Destination Unreachable*, when the host behind it
+is down or a filter forbids the way. That ends the trace too, but the
+destination was not reached.
+
 Receiving ICMP needs a raw socket, so this module must run with root or
 administrator rights (or ``CAP_NET_RAW`` on Linux). It supports IPv4.
 """
@@ -26,6 +30,18 @@ ICMP_ECHO_REPLY = 0
 ICMP_DEST_UNREACHABLE = 3
 ICMP_TIME_EXCEEDED = 11
 DEFAULT_BASE_PORT = 33434
+
+PORT_UNREACHABLE = 3
+#: Why a router on the way can't or won't deliver, by the code of its Destination Unreachable.
+REFUSALS = {
+    0: "the network is unreachable",
+    1: "the host is unreachable",
+    4: "the packet is too big",
+    5: "the source route failed",
+    9: "the network is prohibited",
+    10: "the host is prohibited",
+    13: "a filter prohibits it",
+}
 
 
 class TracerouteError(Exception):
@@ -56,6 +72,7 @@ class TraceReport:
     address: str
     reached: bool
     hops: list[Hop] = field(default_factory=list)
+    stopped: str | None = None  # what the last router said, if it refused to go on
 
 
 @dataclass
@@ -143,6 +160,7 @@ def trace(
     recv_sock, send_sock = open_sockets()
     hops: list[Hop] = []
     reached = False
+    stopped: str | None = None
     seq = 0
     try:
         for ttl in range(1, max_hops + 1):
@@ -152,7 +170,10 @@ def trace(
                 port = base_port + seq
                 seq = (seq + 1) % 1000
                 sent_at = time.perf_counter()
-                send_sock.sendto(b"netscope", (address, port))
+                try:
+                    send_sock.sendto(b"netscope", (address, port))
+                except OSError as exc:
+                    raise TracerouteError(f"cannot send to {address}: {exc.strerror}") from exc
                 reply = _await_reply(recv_sock, address, port, sent_at, timeout)
                 if reply is None:
                     hop.rtts_ms.append(None)
@@ -161,18 +182,28 @@ def trace(
                 hop.rtts_ms.append(round(rtt, 2))
                 hop.address = hop.address or icmp.source
                 if icmp.icmp_type == ICMP_DEST_UNREACHABLE:
-                    reached = True
+                    if icmp.source == address or icmp.code == PORT_UNREACHABLE:
+                        reached = True
+                    else:
+                        reason = REFUSALS.get(icmp.code, f"unreachable, code {icmp.code}")
+                        stopped = f"{icmp.source} says {reason}"
             if hop.address and resolve_names:
                 hop.hostname = _hostname(hop.address)
             hops.append(hop)
             if on_hop is not None:
                 on_hop(hop)
-            if reached:
+            if reached or stopped:
                 break
     finally:
         recv_sock.close()
         send_sock.close()
-    return TraceReport(target=target, address=address, reached=reached, hops=hops)
+    return TraceReport(
+        target=target,
+        address=address,
+        reached=reached,
+        hops=hops,
+        stopped=None if reached else stopped,
+    )
 
 
 def _await_reply(

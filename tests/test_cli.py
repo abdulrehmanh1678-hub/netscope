@@ -156,3 +156,13 @@ def test_trace_permission_error(capsys, monkeypatch):
     monkeypatch.setattr(traceroute, "trace", fail)
     code, _, err = run(capsys, "trace", "dest.test")
     assert code == 1 and "sudo" in err
+
+
+def test_trace_says_who_refused(capsys, monkeypatch):
+    hops = [traceroute.Hop(1, "10.0.0.1", None, [1.0])]
+    report = traceroute.TraceReport(
+        "dest.test", "198.51.100.7", False, hops, stopped="10.0.0.1 says the host is unreachable"
+    )
+    monkeypatch.setattr(traceroute, "trace", lambda host, **k: report)
+    _, out, _ = run(capsys, "trace", "dest.test")
+    assert "not reached in 1 hops: 10.0.0.1 says the host is unreachable" in out
