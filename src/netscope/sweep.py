@@ -21,9 +21,9 @@ import socket
 import subprocess
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from netscope.parallel import allowed_sockets, run_all
 from netscope.targets import expand_network
 
 DEFAULT_TCP_PORTS: tuple[int, ...] = (80, 443, 22, 445, 3389)
@@ -147,16 +147,17 @@ def sweep(
     hosts = expand_network(network) if max_hosts is None else expand_network(network, max_hosts)
     probe = icmp_ping if method == "icmp" else tcp_ping
     t0 = time.perf_counter()
-    results: list[HostResult] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(hosts)))) as pool:
-        futures = [pool.submit(probe, host, timeout) for host in hosts]
-        for future in futures:
-            result = future.result()
-            if result.alive and resolve_names:
-                result.hostname = reverse_dns(result.address)
-            results.append(result)
-            if on_result is not None:
-                on_result(result)
+
+    def look(host: str) -> HostResult:
+        result = probe(host, timeout)
+        if result.alive and resolve_names:
+            result.hostname = reverse_dns(host)
+        return result
+
+    # A ping is a program of its own, with three pipes to it.
+    files = 1 if method == "tcp" else 3
+    room = allowed_sockets(files * min(workers, len(hosts))) // files
+    results = run_all(look, hosts, room, on_result)
     return SweepReport(
         network=network,
         method=method,

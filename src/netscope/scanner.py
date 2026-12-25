@@ -19,10 +19,10 @@ import errno
 import socket
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from netscope.parallel import allowed_sockets, run_all
 from netscope.services import HTTP_PORTS, service_name
 from netscope.targets import resolve_host
 
@@ -157,17 +157,12 @@ def scan(
     port_list = list(ports)
     started = datetime.now(timezone.utc)
     t0 = time.perf_counter()
-    results: list[PortResult] = []
-    workers = max(1, min(workers, len(port_list) or 1))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(probe_port, address, port, timeout, grab_banner) for port in port_list
-        ]
-        for future in futures:
-            result = future.result()
-            results.append(result)
-            if on_result is not None:
-                on_result(result)
+    results = run_all(
+        lambda port: probe_port(address, port, timeout, grab_banner),
+        port_list,
+        allowed_sockets(min(workers, len(port_list))),
+        on_result,
+    )
     results.sort(key=lambda r: r.port)
     return ScanReport(
         target=target,

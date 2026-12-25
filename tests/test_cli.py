@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -166,3 +168,25 @@ def test_trace_says_who_refused(capsys, monkeypatch):
     monkeypatch.setattr(traceroute, "trace", lambda host, **k: report)
     _, out, _ = run(capsys, "trace", "dest.test")
     assert "not reached in 1 hops: 10.0.0.1 says the host is unreachable" in out
+
+
+def test_output_that_cannot_be_written(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(dns, "lookup", lambda *a, **k: [])
+    code, _, err = run(capsys, "dns", "example.com", "-o", str(tmp_path / "missing" / "out.txt"))
+    assert code == 1
+    assert "cannot write" in err
+
+
+def test_a_reader_that_leaves_early(tmp_path):
+    """Like `netscope ... | head -0`."""
+    code = (
+        "import sys; from netscope import cli, dns; dns.lookup = lambda *a, **k: [];"
+        "sys.exit(cli.main(['dns', 'example.com', '-f', 'json']))"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    child.stdout.close()
+    assert child.stderr.read() == b""
+    child.stderr.close()
+    assert child.wait() == 0
