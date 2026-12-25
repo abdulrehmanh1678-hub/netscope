@@ -112,6 +112,29 @@ class TestDecoding:
         _, answers, _, _ = parse_response(pkt)
         assert answers[0].value == '"v=spf1 -all xyz" "hello"'
 
+    @pytest.mark.parametrize(
+        ("raw", "shown"),
+        [
+            (b"red \x1b[31malert", r'"red \027[31malert"'),
+            (b'say "hi" \\ bye', r'"say \"hi\" \\ bye"'),
+            ("café 🎄".encode(), '"café 🎄"'),
+            (b"half \xc3 a letter", r'"half \195 a letter"'),
+            ("turned \u202eround".encode(), r'"turned \226\128\174round"'),
+            (b"two\r\nlines", r'"two\013\010lines"'),
+        ],
+    )
+    def test_text_cannot_command_the_terminal(self, raw, shown):
+        for kind, start in ((16, bytes([len(raw)])), (257, b"\x00\x05issue")):
+            pkt = response("example.com", kind, [record(PTR_QNAME, kind, 60, start + raw)])
+            _, answers, _, _ = parse_response(pkt)
+            assert answers[0].value == (shown if kind == 16 else f"0 issue {shown}")
+
+    def test_names_cannot_either(self):
+        label = b"a.b\x1b[2J"
+        assert (
+            decode_name(bytes([len(label)]) + label + b"\x03com\x00", 0)[0] == r"a\.b\027[2J.com."
+        )
+
     def test_soa_in_authority_on_nxdomain(self):
         soa = (
             b"\x03ns1\xc0\x0c"

@@ -115,6 +115,23 @@ def build_query(name: str, rtype: str, query_id: int | None = None, edns: bool =
 # ---------------------------------------------------------------------------
 
 
+def escape(raw: bytes, special: str) -> str:
+    r"""Text from a reply, safe to print: other bytes become ``\DDD``, as in a zone file.
+
+    Whoever runs the zone decides what is in it. Printed as it comes, an escape sequence in a
+    TXT record could recolour the terminal, clear it, or write over the lines above.
+    """
+    out = []
+    for char in raw.decode("utf-8", errors="surrogateescape"):
+        if char in special:
+            out.append("\\" + char)
+        elif char.isprintable():
+            out.append(char)
+        else:
+            out += [f"\\{byte:03d}" for byte in char.encode("utf-8", errors="surrogateescape")]
+    return "".join(out)
+
+
 def decode_name(packet: bytes, offset: int) -> tuple[str, int]:
     """Decode a (possibly compressed) name starting at ``offset``.
 
@@ -146,7 +163,7 @@ def decode_name(packet: bytes, offset: int) -> tuple[str, int]:
             break
         if offset + length > len(packet):
             raise DNSError("label runs past end of packet")
-        labels.append(packet[offset : offset + length].decode("ascii", errors="replace"))
+        labels.append(escape(packet[offset : offset + length], special="\\."))
         offset += length
     return (".".join(labels) + "." if labels else "."), (end if end is not None else offset)
 
@@ -166,7 +183,7 @@ def _decode_rdata(packet: bytes, rtype: int, offset: int, length: int) -> str:
         parts, i = [], 0
         while i < length:
             n = rdata[i]
-            parts.append(rdata[i + 1 : i + 1 + n].decode("utf-8", errors="replace"))
+            parts.append(escape(rdata[i + 1 : i + 1 + n], special='\\"'))
             i += 1 + n
         return " ".join(f'"{p}"' for p in parts)
     if rtype == 6:
@@ -179,8 +196,8 @@ def _decode_rdata(packet: bytes, rtype: int, offset: int, length: int) -> str:
         return f"{priority} {weight} {port} {decode_name(packet, offset + 6)[0]}"
     if rtype == 257 and length >= 2:
         flags, tag_len = rdata[0], rdata[1]
-        tag = rdata[2 : 2 + tag_len].decode("ascii", errors="replace")
-        value = rdata[2 + tag_len :].decode("utf-8", errors="replace")
+        tag = escape(rdata[2 : 2 + tag_len], special='\\"')
+        value = escape(rdata[2 + tag_len :], special='\\"')
         return f'{flags} {tag} "{value}"'
     return rdata.hex()
 
