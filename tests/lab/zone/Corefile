@@ -1,0 +1,6 @@
+lab.test {
+    file /zone/lab.test
+}
+1.30.172.in-addr.arpa {
+    file /zone/reverse
+}

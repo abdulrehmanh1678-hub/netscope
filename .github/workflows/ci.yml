@@ -38,3 +38,16 @@ jobs:
         run: pytest --cov=netscope --cov-report=term-missing
       - name: CLI smoke test
         run: netscope --version && netscope scan 127.0.0.1 -p 1-50 -t 0.2
+
+  lab:
+    # NetScope next to nmap, dig and traceroute, on a network of containers.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the network
+        run: docker compose -f tests/lab/compose.yaml up -d --wait
+      - name: Compare
+        run: docker compose -f tests/lab/compose.yaml exec -T probe python3 tests/lab/compare.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f tests/lab/compose.yaml logs

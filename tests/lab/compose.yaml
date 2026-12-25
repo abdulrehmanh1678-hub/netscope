@@ -1,0 +1,67 @@
+# A small network to try NetScope on: a host with every kind of port, one that ignores ping,
+# and a router with a network behind it. Used by compare.py. Nothing here leaves the machine.
+#
+# The routed part has addresses of its own (10.99.x.x), because Docker drops packets that reach
+# a container's own address from another network.
+x-host: &host
+  image: nicolaka/netshoot@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+  cap_add: [NET_ADMIN, NET_RAW]
+  init: true
+
+services:
+  probe:
+    <<: *host
+    command: [sh, -c, "ip addr add 10.99.1.5/24 dev eth0; ip route add 10.99.2.0/24 via 10.99.1.2 src 10.99.1.5; exec sleep infinity"]
+    working_dir: /repo
+    volumes: ["../..:/repo:ro"]
+    environment: {PYTHONPATH: /repo/src, PYTHONDONTWRITEBYTECODE: "1"}
+    networks: {near: {ipv4_address: 172.30.1.5}}
+
+  ports:
+    <<: *host
+    command:
+      - sh
+      - -c
+      - |
+        iptables -A INPUT -p tcp --dport 8081 -j DROP
+        iptables -A INPUT -p tcp --dport 8082 -j REJECT --reject-with icmp-port-unreachable
+        iptables -A INPUT -p tcp --dport 8083 -j REJECT --reject-with tcp-reset
+        exec python3 /lab/services.py
+    volumes: ["./services.py:/lab/services.py:ro"]
+    networks: {near: {ipv4_address: 172.30.1.10}}
+
+  shy:
+    <<: *host
+    command: [sh, -c, "iptables -A INPUT -p icmp -j DROP; exec sleep infinity"]
+    networks: {near: {ipv4_address: 172.30.1.20}}
+
+  router:
+    <<: *host
+    # Linux sends one ICMP error a second to each address, and the traces here follow each other.
+    sysctls: {net.ipv4.ip_forward: "1", net.ipv4.icmp_ratelimit: "0"}
+    command:
+      - sh
+      - -c
+      - |
+        on() { ip -o -4 addr | awk -v at="$$1" '$$4 ~ at {print $$2}'; }
+        ip addr add 10.99.1.2/24 dev $$(on 172.30.1.2)
+        ip addr add 10.99.2.2/24 dev $$(on 172.30.2.2)
+        iptables -I FORWARD -d 10.99.2.66 -j REJECT --reject-with icmp-host-prohibited
+        exec sleep infinity
+    networks: {near: {ipv4_address: 172.30.1.2}, far: {ipv4_address: 172.30.2.2}}
+
+  far:
+    <<: *host
+    sysctls: {net.ipv4.icmp_ratelimit: "0"}
+    command: [sh, -c, "ip addr add 10.99.2.10/24 dev eth0; ip route add 10.99.1.0/24 via 10.99.2.2; exec sleep infinity"]
+    networks: {far: {ipv4_address: 172.30.2.10}}
+
+  dns:
+    image: coredns/coredns@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
+    command: [-conf, /zone/Corefile]
+    volumes: ["./zone:/zone:ro"]
+    networks: {near: {ipv4_address: 172.30.1.53}}
+
+networks:
+  near: {ipam: {config: [{subnet: 172.30.1.0/24, gateway: 172.30.1.254}]}}
+  far: {ipam: {config: [{subnet: 172.30.2.0/24, gateway: 172.30.2.254}]}}

@@ -149,7 +149,28 @@ A TCP connect scan finishes the full three-way handshake, so it works without sp
 
 ### Traceroute
 
-Each probe goes to its own UDP port (33434 and up). Routers that drop a probe send back ICMP *Time Exceeded*, and the destination answers ICMP *Port Unreachable*. Both messages quote the original IP and UDP headers, so NetScope reads the quoted destination port to match every reply to the probe that caused it, and ignores unrelated ICMP traffic.
+Each probe goes to its own UDP port (33434 and up). Routers that drop a probe send back ICMP *Time Exceeded*, and the destination answers ICMP *Port Unreachable*. Both messages quote the original IP and UDP headers, so NetScope reads the quoted destination port to match every reply to the probe that caused it, and ignores unrelated ICMP traffic. A router that won't pass a probe on answers *Destination Unreachable* itself; the trace then stops and gives its reason, for example `not reached in 4 hops: 10.0.0.9 says a filter prohibits it`.
+
+## Next to nmap, dig and traceroute
+
+[`tests/lab`](tests/lab) starts a small network of containers and compares every command with the tool that it takes after. The network has open, closed, silent and rejected ports, a host that ignores ping, a DNS zone with awkward records, and a router that refuses to pass some packets on.
+
+| Command | Compared with | What has to be the same | Result |
+| --- | --- | --- | --- |
+| `scan` | nmap | the state of 1,029 ports | the same |
+| `sweep` | nmap | who is up, by ping and by TCP | the same |
+| `dns` | dig | status, names, TTLs and values of 19 lookups | the same |
+| `trace` | traceroute | every hop, and whether the host was reached | the same |
+
+The first run found 4 of the 26 comparisons wrong. A trace reported a host as reached when a router had refused the way, and records with quotes or control characters were printed as they came. All 26 agree now, and GitHub Actions repeats them on every push. The one difference on purpose is that NetScope shows `é` where dig writes `\195\169`.
+
+```bash
+docker compose -f tests/lab/compose.yaml up -d --wait
+docker compose -f tests/lab/compose.yaml exec probe python3 tests/lab/compare.py
+docker compose -f tests/lab/compose.yaml down
+```
+
+Nmap does far more, and does it faster: all 65,535 ports of a container took it 2 seconds, and NetScope 16.
 
 ## Project layout
 
@@ -162,15 +183,17 @@ src/netscope/
 ├── traceroute.py  # raw-socket UDP traceroute
 ├── targets.py     # port specs, CIDR / range expansion, name resolution
 ├── services.py    # port-to-service table
+├── parallel.py    # many probes at once, within the system's limits
 └── output.py      # tables, colours and JSON
-tests/             # 100+ pytest tests; the network is fully mocked
+tests/             # 142 pytest tests; nothing leaves this machine
+tests/lab/         # a network of containers to compare with nmap, dig and traceroute
 ```
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-pytest --cov=netscope     # tests never touch the real network
+pytest --cov=netscope     # nothing leaves this machine
 ruff check src tests && ruff format --check src tests
 ```
 

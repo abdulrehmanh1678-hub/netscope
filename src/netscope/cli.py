@@ -356,7 +356,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     text = to_json(result) if args.format == "json" else str(result)
     try:
         print(text, flush=True)
-    except BrokenPipeError:  # `| head` has seen enough
+    except OSError:  # `| head` has seen enough
         sys.stdout = open(os.devnull, "w", encoding="utf-8")  # or Python complains again at exit
     if args.output:
         plain = text if args.format == "json" else _strip_ansi(text)

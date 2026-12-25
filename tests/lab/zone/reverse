@@ -1,0 +1,6 @@
+$TTL 300
+@   IN SOA ns.lab.test. admin.lab.test. 1 3600 600 86400 60
+@   IN NS  ns.lab.test.
+2   IN PTR router.lab.test.
+10  IN PTR ports.lab.test.
+53  IN PTR ns.lab.test.
